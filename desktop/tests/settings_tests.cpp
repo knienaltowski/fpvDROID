@@ -74,6 +74,7 @@ Settings all_changed() {
   s.window_w = 1600;
   s.window_h = 900;
   s.maximized = s.fullscreen = true;
+  s.virtual_camera = true;
   s.clean_enabled = true;
   s.clean_monitor = "ITE6802 52\"";
   s.tab = 4;
@@ -331,7 +332,7 @@ void the_keys_and_defaults_are_the_android_apps() {
   // What it has besides.
   const std::set<std::string> own = {"dvr_folder", "dvr_keep_folder", "adapter",   "menu_open",  "menu_width", "window_x",
                                      "window_y",   "window_w",        "window_h",  "maximized",  "fullscreen", "tab",
-                                     "clean_enabled", "clean_monitor"};
+                                     "clean_enabled", "clean_monitor", "virtual_camera"};
   // Defaults that are worked out there: what for (from settings of older versions), and what they come to in a new
   // install.
   const std::map<std::string, std::pair<std::string, std::string>> worked_out = {

@@ -25,6 +25,7 @@ struct WindowInfo {
     bool operator==(const Monitor &) const = default;
   };
   std::vector<Monitor> monitors;
+  std::string camera_status;
   bool clean_active = false;
   bool fullscreen = false;
   // How the picture gets to the screen, for the View and Signal tabs (Screen::status; settled for some seconds: not

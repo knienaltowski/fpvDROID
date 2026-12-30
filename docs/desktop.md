@@ -170,6 +170,25 @@ To exercise both windows with a moving test card on display 2, run from the sour
 FPVDROID_WINDOW_TESTS=1 FPVDROID_CLEAN_TEST=2 ctest --test-dir build/desktop-app -R '^app_window_tests$' --output-on-failure
 ```
 
+### Virtual camera on Linux
+
+With v4l2loopback installed, configure a dedicated output once. Check first that video10 is free and the module
+is not already in use for another camera. For a new setup on a system using systemd:
+
+```sh
+printf '%s\n' 'options v4l2loopback devices=1 video_nr=10 card_label="fpvDROID" exclusive_caps=1' | sudo tee /etc/modprobe.d/fpvdroid-camera.conf
+printf '%s\n' v4l2loopback | sudo tee /etc/modules-load.d/fpvdroid-camera.conf
+sudo modprobe v4l2loopback
+```
+
+Turn on **Virtual camera** in **View** (Ctrl+3) then select **fpvDROID** in the viewer.
+Anyone with capture access to /dev/video10 can receive the picture while sharing is on. The switch is saved.
+Before a signal arrives the camera sends black YUYV frames at 720×484 and 59.94 fps so viewers can find it.
+After 120 ms without a picture it sends black at the last video mode until the next picture arrives.
+The camera follows the decoded size and nominal frame rate and includes the drone OSD. It sends raw YUYV
+without the menu. If the video standard changes, a viewer holding the old format may need to reconnect.
+The switch operates independently of Clean output and DVR.
+
 ## Full screen and latency
 
 As on a phone, the picture is drawn in strips as it is decoded, and with **Vsync** off (Picture tab) each goes to the

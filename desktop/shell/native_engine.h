@@ -16,6 +16,7 @@ public:
   NativeEngine(Screen &screen, Recorder &recorder, Screen *clean = nullptr);  // all outlive it
   void start_clean(Screen &screen, const Settings &settings);
   void stop_clean();
+  std::string camera_status(bool enabled);
   ~NativeEngine() override;
 
   std::string usb3_switch(const Adapter &a) override;

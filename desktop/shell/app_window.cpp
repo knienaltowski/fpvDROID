@@ -328,6 +328,7 @@ std::string AppWindow::open() {
   if (_target) _video.screen = std::make_unique<Screen>(make_display, present_thread_starts, "clean ");
   _recorder = make_recorder();
   _engine = std::make_unique<NativeEngine>(*_screen, *_recorder, _video.screen.get());
+  _engine->camera_status(_settings->get().virtual_camera);
   SystemPorts system = _system;
 #if defined(__linux__)
   system.keep_screen_on = [this](bool on) { _hold_screen = on, wake(); };
@@ -736,6 +737,7 @@ void AppWindow::poll(double now) {
   const WindowInfo was = _info;
   sync_output();
   _info.clean_active = _video.active();
+  _info.camera_status = _engine->camera_status(_settings->get().virtual_camera);
   const Screen::Status d = _screen->status();
   _info.path = _path.look(d.path, now);
   _info.display = d.display;

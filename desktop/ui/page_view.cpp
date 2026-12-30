@@ -38,6 +38,10 @@ void ViewPage::draw(Context &c, const Box &at) {
                });
   }
   p.line();
+  const auto detail_camera = c.s.virtual_camera && !c.window.camera_status.empty()
+                                 ? c.window.camera_status : tr(Txt::virtual_camera_detail);
+  toggle(p, c, Txt::virtual_camera, detail_camera, &Settings::virtual_camera);
+  p.line();
 #endif
   int wide = c.s.wide;
   if (p.choice(tr(Txt::aspect_ratio), tr(Txt::aspect_ratio_detail), 150, {"4:3", "16:9"}, &wide)) {
