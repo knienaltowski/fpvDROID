@@ -23,7 +23,7 @@ public:
   // Makes the Display: make_display, or a test's stand-in.
   using Factory = std::function<std::unique_ptr<Display>(const NativeWindow &, int width, int height, bool vsync, std::string &why)>;
   // on_thread: called once on the render thread as it starts (its priority: platform/).
-  explicit Screen(Factory make = make_display, std::function<void()> on_thread = {});
+  explicit Screen(Factory make = make_display, std::function<void()> on_thread = {}, std::string label = {});
   ~Screen();
   Screen(const Screen &) = delete;
   Screen &operator=(const Screen &) = delete;
@@ -42,6 +42,8 @@ public:
   // A frame's new lines, up with the next present: all of them, or a strip's. Copied. When they finish a picture, its
   // number, else 0 (native/render/handover.h PictureHandover::post).
   uint64_t post(const Frame &f);
+  // A busy preview must never hold up the decoder feeding the clean output.
+  void post_preview(const Frame &f);
   // The picture stays, dimmed once it is stale, for up to ms, and clear() does nothing meanwhile: for an adapter being
   // opened again. The next frame ends it. 0: no longer.
   void hold(int ms);

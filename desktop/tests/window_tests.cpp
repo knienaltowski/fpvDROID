@@ -173,6 +173,12 @@ void path() {
 
 void commands() {
   const auto read = [](std::vector<std::string> a) { return read_command(a); };
+#if defined(__linux__)
+  CHECK(read({"--list-displays"}).list_displays);
+  SAME(read({"--clean-output", "HDMI-A-2"}).clean_output, "HDMI-A-2");
+  CHECK(!read({"--clean-output"}).wrong.empty());
+  CHECK(!read({"--clean-output", "--fullscreen"}).wrong.empty());
+#endif
   const Command none = read({});
   CHECK(none.wrong.empty() && !none.help && !none.fullscreen && none.channel.empty() && none.shots.empty());
   CHECK(none.width == 0 && none.quit_after == 0);

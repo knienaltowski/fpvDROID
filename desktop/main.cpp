@@ -65,7 +65,15 @@ int main(int argc, char **argv) {
 #endif
   const Command command = read_command(std::vector<std::string>(argv + std::min(argc, 1), argv + argc));
   if (!command.wrong.empty()) return say(command.wrong), 2;
-  if (command.help) return say(tr(Txt::command_help)), 0;
+  if (command.help) {
+    say(tr(Txt::command_help));
+#if defined(__linux__)
+    say("--list-displays             List SDL outputs and current modes\n"
+        "--clean-output NAME|INDEX   Full-screen video without the menu on this output");
+#endif
+    return 0;
+  }
+  if (command.list_displays) return list_displays();
   if (command.version) return say(std::string(raw(Txt::app_name)) + " " + app_version() + " " + app_commit()), 0;
 
   kp::set_log_sink(log_line);

@@ -1,6 +1,7 @@
 #include "native_engine.h"
 
 #include <algorithm>
+#include <atomic>
 #include <thread>
 #include <utility>
 
@@ -18,10 +19,15 @@ Kind kind(bool hdzero) { return hdzero ? Kind::Hdz : Kind::Analog; }
 }  // namespace
 
 struct NativeEngine::Impl {
-  Impl(Screen &s, Recorder &r)
-      : screen(s),
+  Impl(Screen &s, Recorder &r, Screen *output)
+      : screen(s), clean(output),
         recorder(r),
-        radio([this](const Frame &f) { screen.post(f); },
+        radio([this](const Frame &f) {
+                if (auto *out = clean.load()) {
+                  out->post(f);
+                  screen.post_preview(f);
+                } else screen.post(f);
+              },
               [this](const Frame &f, PictureBuffer &p) { recorder.keep(f, p); },
               FallbackRule::Computer),  // (its USB loses blocks all the time, but few: fallback_policy.h)
         font([this] {  // (a bitmap of 1.3 MB: not on the thread that makes the window)
@@ -31,13 +37,21 @@ struct NativeEngine::Impl {
         }) {}
   ~Impl() { font.join(); }
 
+  void clear() {
+    if (auto *out = clean.load()) out->clear();
+    screen.clear();
+  }
+
   Screen &screen;
+  std::atomic<Screen *> clean;
   Recorder &recorder;
   Radio radio;
   std::thread font;
 };
 
-NativeEngine::NativeEngine(Screen &screen, Recorder &recorder) : _i(std::make_unique<Impl>(screen, recorder)) {}
+NativeEngine::NativeEngine(Screen &screen, Recorder &recorder, Screen *clean)
+    : _i(std::make_unique<Impl>(screen, recorder, clean)) {}
+void NativeEngine::stop_clean() { _i->clean = nullptr; }
 NativeEngine::~NativeEngine() { close(); }
 
 // ---- the adapter ----
@@ -75,7 +89,7 @@ std::string NativeEngine::open(const Adapter &a) {
 void NativeEngine::close() {
   _i->recorder.feed_ends();
   _i->radio.close();
-  _i->screen.clear();
+  _i->clear();
 }
 
 bool NativeEngine::superspeed() { return _i->radio.superspeed(); }
@@ -85,13 +99,13 @@ bool NativeEngine::superspeed() { return _i->radio.superspeed(); }
 void NativeEngine::scan(double prefer_hz, bool hdzero) {
   _i->recorder.feed_ends();
   _i->radio.scan(prefer_hz, kind(hdzero));
-  _i->screen.clear();
+  _i->clear();
 }
 
 void NativeEngine::watch(double hz, bool fresh, bool hdzero) {
   if (fresh) _i->recorder.feed_ends();
   _i->radio.watch(hz, kind(hdzero));
-  if (fresh) _i->screen.clear();
+  if (fresh) _i->clear();
 }
 
 // (the picture stays, and grows stale)
@@ -103,7 +117,7 @@ void NativeEngine::idle() {
 void NativeEngine::sweep(double lo_hz, double hi_hz) {
   _i->recorder.feed_ends();
   _i->radio.sweep(lo_hz, hi_hz);
-  _i->screen.clear();
+  _i->clear();
 }
 
 Spectrum NativeEngine::spectrum(double lo_hz, double hi_hz) { return spectrum_of(_i->radio.spectrum(lo_hz, hi_hz)); }
@@ -139,15 +153,21 @@ void NativeEngine::set_picture(const Settings &s) {
   _i->radio.set_osd_shown(s.osd);
   _i->radio.set_hdz_hide(s.hdz_hide);
   _i->screen.set_vsync(s.vsync);
+  if (auto *out = _i->clean.load()) out->set_vsync(s.vsync);
 }
 
 void NativeEngine::set_view(const Settings &s) {
-  _i->screen.set_view({s.aspect(), s.fit == 1 ? Fit::Stretch : s.fit == 2 ? Fit::Crop : Fit::Fit,
-                       std::clamp(s.scale, Settings::kScaleMin, Settings::kScaleMax)});
+  const ViewOpts view{s.aspect(), s.fit == 1 ? Fit::Stretch : s.fit == 2 ? Fit::Crop : Fit::Fit,
+                       std::clamp(s.scale, Settings::kScaleMin, Settings::kScaleMax)};
+  _i->screen.set_view(view);
+  if (auto *out = _i->clean.load()) out->set_view(view);
 }
 
 void NativeEngine::set_card_label(const std::string &label) { _i->screen.set_card_label(label); }
-void NativeEngine::hold_picture(int ms) { _i->screen.hold(ms); }
+void NativeEngine::hold_picture(int ms) {
+  _i->screen.hold(ms);
+  if (auto *out = _i->clean.load()) out->hold(ms);
+}
 int64_t NativeEngine::picture_generation() { return _i->screen.picture_generation(); }
 
 // ---- how it does ----

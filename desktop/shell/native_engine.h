@@ -13,7 +13,8 @@ namespace kp::desk {
 
 class NativeEngine final : public Engine {
 public:
-  NativeEngine(Screen &screen, Recorder &recorder);  // both outlive it
+  NativeEngine(Screen &screen, Recorder &recorder, Screen *clean = nullptr);  // all outlive it
+  void stop_clean();
   ~NativeEngine() override;
 
   std::string usb3_switch(const Adapter &a) override;

@@ -208,7 +208,7 @@ struct Size {
 }  // namespace
 
 struct Screen::Impl {
-  Impl(Factory make, std::function<void()> on_thread) : _make(std::move(make)), _on_thread(std::move(on_thread)) {
+  Impl(Factory make, std::function<void()> on_thread, std::string label) : _log_prefix(std::move(label)), _make(std::move(make)), _on_thread(std::move(on_thread)) {
     _th = std::thread([this] { loop(); });
   }
 
@@ -248,17 +248,24 @@ struct Screen::Impl {
     return true;
   }
 
-  uint64_t post(const Frame &f, bool from_card) {
+  uint64_t post(const Frame &f, bool from_card, bool preview = false) {
     if (f.width <= 0 || f.height <= 0 || f.y0 < 0 || f.y1 <= f.y0 || f.y1 > f.height) return 0;
     uint64_t id = 0;
     const double now = now_s();
-    tell([&] {
-      if (now < _quiet_until || from_card != _card_on) return false;
+    {
+      std::unique_lock lock(_m, std::defer_lock);
+      if (!preview) lock.lock();
+      else if (!lock.try_lock()) {
+        ++_busy;
+        return 0;
+      }
+      if (now < _quiet_until || from_card != _card_on) return 0;
       _hold_until = 0;
       _frame_t = now;
       id = _handover.post(f, now);
-      return true;
-    });
+      ++_news;
+    }
+    _cv.notify_one();
     return id;
   }
 
@@ -654,6 +661,7 @@ struct Screen::Impl {
         _draws.push_back(static_cast<float>((t2 - t0) * 1e3));
         break;
       case Display::Presented::Result::Skipped:
+        ++_skipped;
         _all = true;
         _skip_until = t2 + std::min(kSkipFirst * (1 << std::min(_skips++, 10)), kSkipLongest);
         break;
@@ -698,8 +706,9 @@ struct Screen::Impl {
       slow = *at;
     }
     if (s.presents > 0 && ++_seconds % kLogEvery == 0)
-      KP_LOGI("%s; %s, %.2f ms a present (99%% %.2f)", latency_log(s, _lat.take_tail()).c_str(), path_name(path), mean,
-              slow);
+      KP_LOGI("%s%s; %s, %.2f ms a present (99%% %.2f), skipped %u, busy strips %u", _log_prefix.c_str(),
+              latency_log(s, _lat.take_tail()).c_str(), path_name(path), mean, slow,
+              std::exchange(_skipped, 0u), _busy.exchange(0));
     // straight to the screen, not waiting for its refresh: what is handed over is seen as the screen's scan reaches it
     s.front = path == Display::Path::Direct && !_vsync_is;
     std::lock_guard l(_m);
@@ -784,6 +793,9 @@ struct Screen::Impl {
     }
   }
 
+  const std::string _log_prefix;
+  unsigned _skipped = 0;
+  std::atomic<unsigned> _busy{0};
   const Factory _make;
   const std::function<void()> _on_thread;
 
@@ -868,8 +880,8 @@ struct Screen::Impl {
 
 // ---- what screen.h promises ----
 
-Screen::Screen(Factory make, std::function<void()> on_thread)
-    : _i(std::make_unique<Impl>(std::move(make), std::move(on_thread))) {}
+Screen::Screen(Factory make, std::function<void()> on_thread, std::string label)
+    : _i(std::make_unique<Impl>(std::move(make), std::move(on_thread), std::move(label))) {}
 
 Screen::~Screen() {
   _i->set_test_card(false);
@@ -917,6 +929,8 @@ std::string Screen::trouble() const {
 }
 
 uint64_t Screen::post(const Frame &f) { return _i->post(f, false); }
+
+void Screen::post_preview(const Frame &f) { _i->post(f, false, true); }
 
 void Screen::hold(int ms) {
   _i->tell([&] {

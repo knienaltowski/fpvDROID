@@ -83,6 +83,33 @@ struct Picked {
   std::string folder;
 };
 
+// SDL display names may repeat (two identical panels). The one-based index is always unique.
+SDL_DisplayID displays(const std::string &wanted) {
+  int n = 0;
+  auto *ids = SDL_GetDisplays(&n);
+  SDL_DisplayID match = 0;
+  bool ambiguous = false;
+  for (int i = 0; i < n; ++i) {
+    const char *name = SDL_GetDisplayName(ids[i]);
+    if (wanted.empty()) {
+      SDL_Rect r{};
+      SDL_GetDisplayBounds(ids[i], &r);
+      const auto *mode = SDL_GetCurrentDisplayMode(ids[i]);
+      std::printf("%d  %s  %dx%d @ %.2f Hz  (%d,%d)\n", i+1, name ? name : "?",
+                  mode ? mode->w : r.w, mode ? mode->h : r.h, mode ? mode->refresh_rate : 0., r.x, r.y);
+    } else if (wanted == std::to_string(i+1)) {
+      match = ids[i];
+      ambiguous = false;
+      break;
+    } else if (name && wanted == name) {
+      ambiguous = match != 0;
+      match = ids[i];
+    }
+  }
+  SDL_free(ids);
+  return ambiguous ? 0 : match;
+}
+
 class AppWindow {
 public:
   AppWindow(const Command &c, std::shared_ptr<SettingsStore> settings, SystemPorts system, OneApp &one,
@@ -95,6 +122,13 @@ public:
 private:
   static bool SDLCALL watch(void *me, SDL_Event *e) {
     auto *w = static_cast<AppWindow *>(me);
+    if (e->type >= SDL_EVENT_WINDOW_FIRST && e->type <= SDL_EVENT_WINDOW_LAST &&
+        e->window.windowID != SDL_GetWindowID(w->_window)) {
+      if (w->_wayland && w->_output && e->window.windowID == SDL_GetWindowID(w->_output) &&
+          (e->type == SDL_EVENT_WINDOW_RESTORED || e->type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN))
+        w->pause_output();
+      return true;
+    }
     if (!w->_wayland) w->at_once(*e);
     else if (e->type == SDL_EVENT_WINDOW_RESTORED || e->type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN) w->put_aside();
     return true;
@@ -103,7 +137,11 @@ private:
   // ---- the window ----
   bool make_window();
   float unit() const;  // how many of the desktop's units a dp is: 1.5 on Windows at 150 %, 1 where the units are scaled
-  NativeWindow native() const;
+  NativeWindow native(SDL_Window *window = nullptr) const;
+  bool open_output();
+  void update_output();
+  void pause_output();
+  void close_output();
   void attach();
   bool put_aside();
   void at_once(const SDL_Event &e);
@@ -143,6 +181,13 @@ private:
   Shots _shots;
   // each uses those before it, and goes first
   std::unique_ptr<Screen> _screen;
+  SDL_DisplayID _target = 0;
+  SDL_Window *_output = nullptr;
+  bool _output_attached = false;
+  std::string _unique_name;
+  double _check_output_at = 0;
+  bool _retried_output = false;
+  std::unique_ptr<Screen> _clean;
   std::unique_ptr<Recorder> _recorder;
   std::unique_ptr<NativeEngine> _engine;
   std::unique_ptr<Session> _session;
@@ -183,9 +228,10 @@ std::string AppWindow::open() {
   _wake_event = SDL_RegisterEvents(1);
   _input = std::make_unique<SdlInput>(_window, _host);
   _screen = std::make_unique<Screen>(_command.shots.empty() ? Screen::Factory(make_display) : _shots.factory(),
-                                     present_thread_starts);
+                                     present_thread_starts, "main ");
+  if (_target) _clean = std::make_unique<Screen>(make_display, present_thread_starts, "clean ");
   _recorder = make_recorder();
-  _engine = std::make_unique<NativeEngine>(*_screen, *_recorder);
+  _engine = std::make_unique<NativeEngine>(*_screen, *_recorder, _clean.get());
   SystemPorts system = _system;
 #if defined(__linux__)
   system.keep_screen_on = [this](bool on) { _hold_screen = on, wake(); };
@@ -207,9 +253,18 @@ std::string AppWindow::open() {
   resized();  // (its first size, and the menu's first frame)
   SDL_ShowWindow(_window);
   window_changed();  // (and the picture's display with it)
+  if (_target) {
+    if (!open_output()) {
+      KP_LOGW("clean: %s", SDL_GetError());
+      close_output();
+    }
+  }
   _session->start();
   _bus = watch_bus([this] { _session->bus_changed(); });
-  if (_command.test_card) _screen->test_card(true);
+  if (_command.test_card) {
+    _screen->test_card(true);
+    if (_clean) _clean->test_card(true);
+  }
   return "";
 }
 
@@ -225,13 +280,24 @@ bool AppWindow::make_window() {
   SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");  // a click that brings the window to the front counts
 #endif
   if (_command.quit_after > 0) SDL_SetHint(SDL_HINT_WINDOW_ACTIVATE_WHEN_SHOWN, "0");  // (a test, beside other work)
+#if defined(__linux__)
+  SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0");
+#endif
   if (!SDL_Init(SDL_INIT_VIDEO)) return false;
+  if (!_command.clean_output.empty()) {
+    _target = displays(_command.clean_output);
+    if (_target) {
+      const char *name = SDL_GetDisplayName(_target);
+      if (name && displays(name) == _target) _unique_name = name;
+    }
+    if (!_target) return SDL_SetError("Unknown or ambiguous output: %s (see --list-displays)", _command.clean_output.c_str());
+  }
   SDL_EnableScreenSaver();  // (SDL keeps the screen on by itself; here the rules say when: keep_screen_on)
 #if !defined(_WIN32)
   std::signal(SIGHUP, [](int) { std::raise(SIGTERM); });  // (which SDL makes SDL_EVENT_QUIT of, as of SIGINT)
 #endif
 
-  const Settings s = _settings->get();
+  Settings s = _settings->get();
   std::vector<ScreenArea> screens;
   int n = 0;
   float main_scale = 1;
@@ -249,6 +315,24 @@ bool AppWindow::make_window() {
     at.w = int(float(at.w) * main_scale), at.h = int(float(at.h) * main_scale);
   if (_command.width > 0) at.w = _command.width, at.h = _command.height;
   at = window_area(at, screens, 320, 200);
+  if (_target) {
+    SDL_Point middle{at.x + at.w/2, at.y + at.h/2};
+    if (SDL_GetDisplayForPoint(&middle) == _target) {
+      int count = 0;
+      auto *other = SDL_GetDisplays(&count);
+      for (int i = 0; i < count; ++i) {
+        SDL_Rect r{};
+        if (other[i] == _target || !SDL_GetDisplayUsableBounds(other[i], &r)) continue;
+        at.w = std::min(at.w, r.w);
+        at.h = std::min(at.h, r.h);
+        at.x = r.x + (r.w-at.w)/2;
+        at.y = r.y + (r.h-at.h)/2;
+        s.fullscreen = false;
+        break;
+      }
+      SDL_free(other);
+    }
+  }
 
   const SDL_PropertiesID p = SDL_CreateProperties();
   SDL_SetStringProperty(p, SDL_PROP_WINDOW_CREATE_TITLE_STRING, raw(Txt::app_name));
@@ -283,8 +367,8 @@ float AppWindow::unit() const {
   return scale > 0 && density > 0 ? scale / density : 1;
 }
 
-NativeWindow AppWindow::native() const {
-  [[maybe_unused]] const SDL_PropertiesID p = SDL_GetWindowProperties(_window);
+NativeWindow AppWindow::native(SDL_Window *window) const {
+  [[maybe_unused]] const SDL_PropertiesID p = SDL_GetWindowProperties(window ? window : _window);
 #if defined(_WIN32)
   return {NativeWindow::Kind::Win32, SDL_GetPointerProperty(p, SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr), nullptr};
 #elif defined(__APPLE__)
@@ -293,11 +377,63 @@ NativeWindow AppWindow::native() const {
   if (void *surface = SDL_GetPointerProperty(p, SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, nullptr))
     return {NativeWindow::Kind::Wayland, surface,
             SDL_GetPointerProperty(p, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr)};
-  if (const Sint64 window = SDL_GetNumberProperty(p, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0))
-    return {NativeWindow::Kind::X11, reinterpret_cast<void *>(static_cast<uintptr_t>(window)),
+  if (const Sint64 xid = SDL_GetNumberProperty(p, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0))
+    return {NativeWindow::Kind::X11, reinterpret_cast<void *>(static_cast<uintptr_t>(xid)),
             SDL_GetPointerProperty(p, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr)};
   return {};
 #endif
+}
+
+bool AppWindow::open_output() {
+  // Choose the output at creation. Wayland cannot place an ordinary top-level window by coordinates.
+  const auto props = SDL_CreateProperties();
+  if (!props) return false;
+  const int pos = SDL_WINDOWPOS_CENTERED_DISPLAY(_target);
+  SDL_SetStringProperty(props, SDL_PROP_WINDOW_CREATE_TITLE_STRING, "fpvDROID - clean");
+  SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_X_NUMBER, pos);
+  SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_Y_NUMBER, pos);
+  SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, 960);
+  SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, 540);
+  SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIGH_PIXEL_DENSITY_BOOLEAN, true);
+  SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_FULLSCREEN_BOOLEAN, true);
+  _output = SDL_CreateWindowWithProperties(props);
+  SDL_DestroyProperties(props);
+  if (!_output) return false;
+  SDL_SyncWindow(_output);
+  _dirty = true;
+  _check_output_at = now_s() + 0.6;
+  update_output();
+  KP_LOGI("clean: %s on %s", SDL_GetCurrentVideoDriver(), SDL_GetDisplayName(_target));
+  SDL_RaiseWindow(_window);
+  return true;
+}
+
+void AppWindow::update_output() {
+  if (SDL_GetWindowFlags(_output) & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED)) return pause_output();
+  int w = 0, h = 0;
+  if (!SDL_GetWindowSizeInPixels(_output, &w, &h) || w <= 0 || h <= 0) return;
+  if (!_output_attached) {
+    _clean->attach(native(_output), w, h);
+    _output_attached = true;
+  } else _clean->resize(w, h);
+  _clean->redraw();
+}
+
+void AppWindow::pause_output() {
+  if (std::exchange(_output_attached, false)) _clean->detach();
+}
+
+void AppWindow::close_output() {
+  if (!_clean || (!_output && !_target)) return;
+  _engine->stop_clean();
+  _dirty = true;
+  _retried_output = false;
+  pause_output();
+  if (_output) SDL_DestroyWindow(std::exchange(_output, nullptr));
+  if (_command.test_card) _clean->test_card(false);
+  _check_output_at = 0;
+  _target = 0;
+  KP_LOGI("clean: output closed");
 }
 
 void AppWindow::attach() {
@@ -333,6 +469,7 @@ void AppWindow::end() {
   if (_window) {
     keep_place();
     SDL_RemoveEventWatch(watch, this);
+    close_output();
 #if defined(_WIN32)
     SDL_HideWindow(_window);  // (first: letting go of it waits for the graphics driver)
     if (_screen) _screen->detach();
@@ -357,6 +494,7 @@ void AppWindow::end() {
   _session.reset();
   _engine.reset();
   _recorder.reset();
+  _clean.reset();
   _screen.reset();
   _input.reset();
   _settings.reset();  // (written)
@@ -411,7 +549,7 @@ void AppWindow::tick() {
   if (_command.quit_after > 0 && now >= _begun_t + _command.quit_after) _quit = true;
   if (can_draw() && (_dirty || _host.wanted_at() <= now)) frame(now);
   if (_want_full) full_screen(*std::exchange(_want_full, std::nullopt));
-  if (_look) _look({_state, _info, _frames, *_screen, _shots});
+  if (_look) _look({_state, _info, _frames, *_screen, _shots, _output ? _clean.get() : nullptr});
   _in_tick = false;
 }
 
@@ -427,6 +565,30 @@ void AppWindow::hold_screen() {
 
 void AppWindow::poll(double now) {
   _poll_t = now;
+  if (_output && _check_output_at && now >= _check_output_at) {
+    _check_output_at = 0;
+    SDL_Rect bounds{};
+    if (!SDL_GetDisplayBounds(_target, &bounds)) {
+      _target = _unique_name.empty() ? 0 : displays(_unique_name);
+      if (!_target) close_output();
+    }
+    if (_output && SDL_GetDisplayForWindow(_output) != _target && _retried_output) {
+      // An inactive RandR output can still be listed. Never loop or occupy the controls' monitor.
+      KP_LOGW("clean: target unavailable");
+      close_output();
+    } else if (_output && SDL_GetDisplayForWindow(_output) != _target) {
+      _retried_output = true;
+      pause_output();
+      SDL_DestroyWindow(std::exchange(_output, nullptr));
+      if (!open_output()) {
+        KP_LOGW("clean: could not reopen: %s", SDL_GetError());
+        close_output();
+      }
+    } else if (_output) {
+      _retried_output = false;
+      update_output();
+    }
+  }
   const WindowInfo was = _info;
   const Screen::Status d = _screen->status();
   _info.path = _path.look(d.path, now);
@@ -498,6 +660,33 @@ void AppWindow::at_once(const SDL_Event &e) {
 void AppWindow::on_event(const SDL_Event &e) {
   if (e.type == _wake_event) {
     _woken = false;
+    return;
+  }
+  if (_output && e.type == SDL_EVENT_DISPLAY_REMOVED && e.display.displayID == _target) {
+    // RandR can remove and re-add the same connector during a mode change.
+    KP_LOGI("clean: display removed");
+    pause_output();
+    _check_output_at = now_s() + 0.6;
+    return;
+  }
+  if (e.type >= SDL_EVENT_WINDOW_FIRST && e.type <= SDL_EVENT_WINDOW_LAST &&
+      e.window.windowID != SDL_GetWindowID(_window)) {
+    if (!_output || e.window.windowID != SDL_GetWindowID(_output)) return;
+    if (e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) return close_output();
+    if (e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED) _check_output_at = now_s() + 0.6;
+    if (!_check_output_at) update_output();
+    return;
+  }
+  if (_output && SDL_GetWindowFromEvent(&e) == _output) {
+    if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
+      if (e.key.key == SDLK_ESCAPE) return close_output();
+      if (e.key.key == SDLK_F11) {
+        pause_output();
+        SDL_SetWindowFullscreen(_output, !(SDL_GetWindowFlags(_output) & SDL_WINDOW_FULLSCREEN));
+        SDL_SyncWindow(_output);
+        update_output();
+      }
+    }
     return;
   }
   if (_wayland) at_once(e);
@@ -599,6 +788,7 @@ void AppWindow::window_changed() {
   const SDL_WindowFlags f = SDL_GetWindowFlags(_window);
   _shown = !(f & (SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED));
   if (_shown) attach();
+  if (_clean) _screen->resize(_shown ? _w : 0, _shown ? _h : 0);
   const bool full = f & SDL_WINDOW_FULLSCREEN;
   if (full != _info.fullscreen) {
     _info.fullscreen = full;
@@ -614,7 +804,7 @@ void AppWindow::resized() {
   if (w <= 0 || h <= 0 || (w == _w && h == _h)) return;
   _w = w, _h = h;
   _path.again(now_s());
-  _screen->resize(w, h);
+  if (!_clean || _shown) _screen->resize(w, h);
   _screen->set_stage(_menu->stage(w, h, _input->scale()));
   _dirty = true;
   frame(now_s());
@@ -670,6 +860,19 @@ void AppWindow::pick_clips_folder() {
 }
 
 }  // namespace
+
+int list_displays() {
+#if defined(__linux__)
+  SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "wayland,x11");
+#endif
+  if (!SDL_Init(SDL_INIT_VIDEO)) {
+    std::fprintf(stderr, "%s\n", SDL_GetError());
+    return 1;
+  }
+  displays({});
+  SDL_Quit();
+  return 0;
+}
 
 std::string run_app(const Command &command, std::shared_ptr<SettingsStore> settings, SystemPorts system, OneApp &one,
                     std::function<void(const Turn &)> look) {

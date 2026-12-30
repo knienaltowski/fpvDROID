@@ -15,6 +15,8 @@ namespace kp::desk {
 
 // ---- the command line ----
 struct Command {
+  bool list_displays = false;
+  std::string clean_output;
   bool help = false, version = false;
   bool fullscreen = false;   // from the start, whatever it was when it was last closed
   bool test_card = false;    // a moving test picture in place of video

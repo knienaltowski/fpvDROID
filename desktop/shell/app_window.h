@@ -21,6 +21,8 @@
 
 namespace kp::desk {
 
+int list_displays();
+
 // What a test that works the app from outside is shown at the end of each of the window's turns, on its thread.
 struct Turn {
   std::shared_ptr<const AppState> state;
@@ -28,6 +30,7 @@ struct Turn {
   int menu_frames;  // built so far
   Screen &screen;
   Shots &shots;     // (they come where the command asks for any: else no Display is there that takes them)
+  Screen *clean = nullptr;
 };
 
 // The app from the window's opening to its end; main thread. "": it was closed; else why there could be no window.

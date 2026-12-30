@@ -60,6 +60,8 @@ void on_main(std::function<void()> what) {
 SDL_Window *window() {
   int n = 0;
   SDL_Window **all = SDL_GetWindows(&n), *w = n ? all[0] : nullptr;
+  for (int i = 0; i < n; ++i)
+    if (std::string(SDL_GetWindowTitle(all[i])) != "fpvDROID - clean") w = all[i];
   SDL_free(all);
   return w;
 }
@@ -306,6 +308,37 @@ int main(int argc, char **argv) {
     std::printf("... it did not\n");
     return 2;
   }
+#if defined(__linux__)
+  // Optional live SDL test. Never change the desktop mode or require an adapter.
+  if (const char *target = std::getenv("FPVDROID_CLEAN_TEST")) {
+    c.clean_output = target;
+    c.quit_after = 12;
+    bool closed = false, continued = false;
+    const auto why = run_app(c, settings, system, one, [&](const Turn &turn) {
+      if (!closed && turn.clean && turn.clean->status().presents && turn.screen.status().presents) {
+        int n = 0;
+        auto *windows = SDL_GetWindows(&n);
+        for (int i = 0; i < n; ++i) {
+          if (std::string(SDL_GetWindowTitle(windows[i])) != "fpvDROID - clean") continue;
+          CHECK(SDL_GetWindowFlags(windows[i]) & SDL_WINDOW_FULLSCREEN);
+          SDL_Event event{};
+          event.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED;
+          event.window.windowID = SDL_GetWindowID(windows[i]);
+          closed = SDL_PushEvent(&event);
+        }
+        SDL_free(windows);
+      } else if (closed && !turn.clean && turn.screen.status().presents) {
+        continued = true;
+        SDL_Event event{};
+        event.type = SDL_EVENT_QUIT;
+        SDL_PushEvent(&event);
+      }
+    });
+    SAME(why, "");
+    CHECK(closed && continued);
+    return done("clean_output");
+  }
+#endif
   std::thread user([&] { use(*settings, name); });
   const double t0 = now_s();
   const std::string why = run_app(c, settings, system, one, look);

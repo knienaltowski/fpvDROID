@@ -135,6 +135,33 @@ On a Mac it is Cmd in place of Ctrl, and Ctrl+Cmd+F for full screen: F11 is the 
 The figures over the picture show while the menu is hidden, in a window too: **View → Info beside the picture**, which the
 guide calls Fullscreen Info. There are no goggles mode, microphone or battery figures on a computer.
 
+### A separate video output on Linux (experimental)
+
+Run `fpvdroid --list-displays` to see SDL's names, one-based indices and current modes. For example, if the goggles
+are number 2, start with `fpvdroid --clean-output 2`. An exact, unique SDL name in quotes works too. Check the list
+after changing cables. The index can change and a display name may differ from its connector name.
+
+Set each monitor's resolution and refresh rate in the desktop first. The second window uses the selected monitor's
+current mode in full screen. Placement on Wayland depends on the compositor. With that window focused, F11 toggles
+full screen and Esc closes just that window. Closing the controls ends both. Minimize the controls to stop drawing
+the preview while the video output continues.
+
+The radio posts each strip to the video output first, then to the preview if its handover lock is available.
+Each screen keeps the latest changed rows, draws on its own thread and has its own EGL context and presentation
+feedback. The decoder's OSD layer goes to both. The menu goes only to the preview. View and Vsync settings are
+shared. Leave Vsync off for strips. Recording still uses the original recorder feed.
+
+Look for `clean screen` and `main screen` in the log. Presents can be parts of a picture. The handover percentiles,
+skipped presents and preview strips missed due to contention cover the logging interval. Feedback counts and
+render times describe the sampled second. Without presentation feedback, zero shown times mean unavailable.
+The handover time excludes later display processing.
+
+To exercise both windows with a moving test card on display 2, run from the source tree:
+
+```sh
+FPVDROID_WINDOW_TESTS=1 FPVDROID_CLEAN_TEST=2 ctest --test-dir build/desktop-app -R '^app_window_tests$' --output-on-failure
+```
+
 ## Full screen and latency
 
 As on a phone, the picture is drawn in strips as it is decoded, and with **Vsync** off (Picture tab) each goes to the

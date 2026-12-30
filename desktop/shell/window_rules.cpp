@@ -30,6 +30,13 @@ Command read_command(const std::vector<std::string> &args) {
       c.help = true;
     } else if (a == "--version") {
       c.version = true;
+#if defined(__linux__)
+    } else if (a == "--list-displays") {
+      c.list_displays = true;
+    } else if (a == "--clean-output") {
+      c.clean_output = next();
+      if (c.clean_output.empty() || c.clean_output[0] == '-') c.wrong = tr(Txt::command_no_value, {a});
+#endif
     } else if (a == "--fullscreen") {
       c.fullscreen = true;
     } else if (a == "--test-card") {
