@@ -77,7 +77,7 @@ class PictureHandover {
 public:
   // A frame's new rows (all of them, or a strip's: Frame::y0, y1). now: the steady clock, s. When they finish a
   // picture, its number (ShownRows: the DVR finds the copy made of it on the GPU by that); else 0.
-  uint64_t post(const Frame &f, double now) {
+  uint64_t post(const Frame &f, double now, ChangedRows missed = {}) {
     if (f.width != _w || f.height != _h) {  // another shape: black until its rows come
       clear();
       _w = f.width;
@@ -86,6 +86,13 @@ public:
       _came.rows.add({0, _h}, _h);
     }
     if (_came.posted_t <= 0) _came.posted_t = now;
+    // A preview can skip strips under contention. Recover pixels from the current picture
+    // (including Frame::rest), without inventing timestamps or picture boundaries.
+    for (Rows rows : missed.part) {
+      if (rows.empty() || rows.hi > _h) continue;
+      const Rows copy = _came.rows.add(rows, _h);
+      f.copy_rows(_rgbx.data(), copy.lo, copy.hi);
+    }
     const Rows r = _came.rows.add({f.y0, f.y1}, _h);
     f.copy_rows(_rgbx.data(), r.lo, r.hi);
     const bool top = f.y0 == 0, bottom = f.finished();

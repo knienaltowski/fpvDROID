@@ -501,6 +501,47 @@ static void strips_merge_behind_a_slow_display() {
   CHECK(g.shows(cam.px) && g.wrong == 0);
 }
 
+static void a_timeout_does_not_release_the_surface() {
+  Glass g;
+  Screen s(on(g));
+  g.stuck = true;
+  CHECK(s.attach(kWindow, 160, 120));
+  CHECK(until([&] { return g.busy.load(); }));
+  CHECK(!s.detach());
+  CHECK(!s.detached());
+  {
+    std::lock_guard l(g.m);
+    g.stuck = false;
+  }
+  g.cv.notify_all();
+  CHECK(until([&] { return s.detached(); }));
+  CHECK(s.attach(kWindow, 160, 120));
+  CHECK(s.detach());
+}
+
+static void minimized_preview_keeps_signal_and_recovers() {
+  Glass g;
+  Screen s(on(g));
+  CHECK(s.detached());
+  CHECK(s.attach(kWindow, 160, 120));
+  CHECK(!s.detached());
+  s.resize(0, 0);
+  Camera cam{40, 30};
+  noise(cam.px, 0, cam.px.size());
+  CHECK(until([&] {
+    s.post_preview({cam.px.data(), 40, 30, 0, 10});
+    return s.picture_generation() == 1;
+  }));
+  CHECK(g.count(Call::Picture) == 0);
+  s.resize(160, 120);
+  CHECK(until([&] {
+    s.post_preview({cam.px.data(), 40, 30, 10, 20});
+    std::lock_guard l(g.m);
+    return g.picture == cam.px;
+  }));
+  CHECK(s.detach() && s.detached());
+}
+
 // A present that does not come back: everyone else goes on.
 static void nobody_waits_for_a_present() {
   Glass g;
@@ -1268,6 +1309,8 @@ static const Case kCases[] = {
     CASE(a_strip_draws_its_band),
     CASE(the_osd_draws_its_own),
     CASE(strips_merge_behind_a_slow_display),
+    CASE(a_timeout_does_not_release_the_surface, 1),
+    CASE(minimized_preview_keeps_signal_and_recovers),
     CASE(nobody_waits_for_a_present),
     CASE(strips_wait_until_they_are_due),
     CASE(composited_once_a_refresh),

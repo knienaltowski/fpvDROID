@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -254,15 +255,31 @@ struct Screen::Impl {
     const double now = now_s();
     {
       std::unique_lock lock(_m, std::defer_lock);
-      if (!preview) lock.lock();
-      else if (!lock.try_lock()) {
+      if (!preview) {
+        lock.lock();
+        const auto us = static_cast<unsigned>((now_s() - now) * 1e6);
+        if (us > _max_wait_us) _max_wait_us = us;
+      } else if (!lock.try_lock()) {
         ++_busy;
+        // Only a range crosses threads. If more than one strip is missed,
+        // refresh the entire picture on the next successful handover.
+        uint64_t empty = 0;
+        if (!_missed.compare_exchange_strong(empty, std::bit_cast<uint64_t>(Rows{f.y0, f.y1}))) _missed.store(UINT64_MAX);
         return 0;
       }
       if (now < _quiet_until || from_card != _card_on) return 0;
       _hold_until = 0;
       _frame_t = now;
-      id = _handover.post(f, now);
+      // Keep signal detection and auto recording alive even with the controls minimized.
+      if (preview && _size.empty()) {
+        _missed.store(UINT64_MAX);
+      } else {
+        ChangedRows missed;
+        Rows rows = std::bit_cast<Rows>(_missed.exchange(0));
+        if (rows.hi < 0) rows = {0, f.height};
+        if (!rows.empty()) missed.add(rows, f.height);
+        id = _handover.post(f, now, missed);
+      }
       ++_news;
     }
     _cv.notify_one();
@@ -544,7 +561,7 @@ struct Screen::Impl {
       c.clip = {x0, y0, std::clamp(_stage.x + _stage.w, x0, w) - x0, std::clamp(_stage.y + _stage.h, y0, h) - y0};
     }
     c.picture = c.card = layout(c.clip, _view.aspect, _view.fit, std::max(_view.scale, 0.01f));
-    c.gain = _fade.gain;
+    c.gain = _picture.rgbx.empty() && !_handover.came().rows.any() ? 0 : _fade.gain;
     c.bright = c.gain > 0 ? _fade.bright : 1;
     c.ui = _ui_on && _ui_ready;
     return c;
@@ -706,9 +723,9 @@ struct Screen::Impl {
       slow = *at;
     }
     if (s.presents > 0 && ++_seconds % kLogEvery == 0)
-      KP_LOGI("%s%s; %s, %.2f ms a present (99%% %.2f), skipped %u, busy strips %u", _log_prefix.c_str(),
+      KP_LOGI("%s%s; %s, %.2f ms a present (99%% %.2f), skipped %u, busy strips %u, max post wait %u us", _log_prefix.c_str(),
               latency_log(s, _lat.take_tail()).c_str(), path_name(path), mean, slow,
-              std::exchange(_skipped, 0u), _busy.exchange(0));
+              std::exchange(_skipped, 0u), _busy.exchange(0), _max_wait_us.exchange(0));
     // straight to the screen, not waiting for its refresh: what is handed over is seen as the screen's scan reaches it
     s.front = path == Display::Path::Direct && !_vsync_is;
     std::lock_guard l(_m);
@@ -795,7 +812,8 @@ struct Screen::Impl {
 
   const std::string _log_prefix;
   unsigned _skipped = 0;
-  std::atomic<unsigned> _busy{0};
+  std::atomic<unsigned> _busy{0}, _max_wait_us{0};
+  std::atomic<uint64_t> _missed{0};
   const Factory _make;
   const std::function<void()> _on_thread;
 
@@ -901,15 +919,21 @@ Screen::~Screen() {
   static_cast<void>(_i.release());
 }
 
-void Screen::attach(const NativeWindow &w, int width, int height) {
+bool Screen::attach(const NativeWindow &w, int width, int height) {
   std::unique_lock l(_i->_m);
   _i->_win_next = w;
   _i->_size = {width, height};
   const uint64_t want = ++_i->_win_seq;
   _i->_news++;
   _i->_cv.notify_one();
-  if (!_i->wait_for_render(l, [&] { return _i->_win_done >= want; }))
-    KP_LOGE("screen: the render thread does not let go of the window");
+  if (_i->wait_for_render(l, [&] { return _i->_win_done >= want; })) return true;
+  KP_LOGE("screen: the render thread does not let go of the window");
+  return false;
+}
+
+bool Screen::detached() const {
+  std::lock_guard l(_i->_m);
+  return _i->_win_done == _i->_win_seq && _i->_win.kind == NativeWindow::Kind::None;
 }
 
 void Screen::resize(int width, int height) {
@@ -943,6 +967,7 @@ void Screen::clear() {
   _i->tell([&] {
     const double now = now_s();
     if (now < _i->_hold_until) return false;
+    _i->_missed.store(0);
     _i->_handover.clear();
     _i->_frame_t = 0;
     _i->_quiet_until = now + kQuietSeconds;

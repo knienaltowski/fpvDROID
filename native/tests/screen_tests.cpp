@@ -407,7 +407,27 @@ static void the_picture_taken_is_the_one_sent() {
   }
 }
 
+static void missed_preview_rows() {
+  for (bool kept : {false, true}) {
+    PictureHandover from;
+    TakenPicture t;
+    RowSource d(8, kept);
+    from.post(d.strip(0, 4), 1);
+    from.take(t);
+    ChangedRows missed;
+    d.strip(4, 8);
+    missed.add({4, 8}, 8);
+    d.strip(0, 2);
+    missed.add({0, 2}, 8);
+    CHECK(!from.post(d.strip(2, 4), 2, missed));
+    from.take(t);
+    CHECK(!t.came.whole && t.came.posted_t == 2);
+    CHECK(rows_of(t) == std::vector<int32_t>({2000, 2001, 2002, 2003, 1004, 1005, 1006, 1007}));
+  }
+}
+
 int main() {
+  missed_preview_rows();
   a_look_across_two_pictures_takes_two_strips();
   the_picture_taken_is_the_one_sent();
   the_screen_knows_whose_lines_it_holds();

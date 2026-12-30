@@ -330,7 +330,7 @@ int main(int argc, char **argv) {
     });
     const auto why = run_app(c, settings, system, one, [&](const Turn &turn) {
       look(turn);
-      active = turn.clean && turn.clean->status().presents > 0;
+      active = turn.window.clean_active && turn.clean && turn.clean->status().presents > 0;
     });
     user.join();
     SAME(why, "");
@@ -343,7 +343,7 @@ int main(int argc, char **argv) {
     c.quit_after = 12;
     bool closed = false, continued = false;
     const auto why = run_app(c, settings, system, one, [&](const Turn &turn) {
-      if (!closed && turn.clean && turn.clean->status().presents && turn.screen.status().presents) {
+      if (!closed && turn.window.clean_active && turn.clean && turn.clean->status().presents && turn.screen.status().presents) {
         int n = 0;
         auto *windows = SDL_GetWindows(&n);
         for (int i = 0; i < n; ++i) {

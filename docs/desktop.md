@@ -141,6 +141,7 @@ Open **View** (Ctrl+3), select **Output monitor → Choose**, then turn on **Cle
 monitors while watching. The switch and monitor selection are saved separately. Closing the video window
 turns the switch off but keeps the selection. If a saved monitor is missing, the controls still open.
 For identical monitor names the saved choice includes desktop coordinates. Select again after rearranging those monitors.
+Displays with identical names and positions cannot be distinguished and are omitted from the menu.
 
 Run `fpvdroid --list-displays` to see SDL's names, one-based indices and current modes. For example, if the goggles
 are number 2, start with `fpvdroid --clean-output 2`. An exact, unique SDL name in quotes works too. Check the list
@@ -152,12 +153,14 @@ full screen and Esc closes just that window. Closing the controls ends both. Min
 the preview while the video output continues. Use View to reopen it. The command-line option also saves the new selection.
 
 The radio posts each strip to the video output first, then to the preview if its handover lock is available.
+After a busy preview skips a strip, the next accepted strip restores its rows. With the controls minimized,
+the preview still tracks signal changes for automatic recording and resumes copying pixels on the next visible strip.
 Each screen keeps the latest changed rows, draws on its own thread and has its own EGL context and presentation
 feedback. The decoder's OSD layer goes to both. The menu goes only to the preview. View and Vsync settings are
 shared. Leave Vsync off for strips. Recording still uses the original recorder feed.
 
 Look for `clean screen` and `main screen` in the log. Presents can be parts of a picture. The handover percentiles,
-skipped presents and preview strips missed due to contention cover the logging interval. Feedback counts and
+skipped presents, busy preview strips and maximum blocking handover lock wait (microseconds) cover the logging interval. Feedback counts and
 render times describe the sampled second. Without presentation feedback, zero shown times mean unavailable.
 The handover time excludes later display processing.
 

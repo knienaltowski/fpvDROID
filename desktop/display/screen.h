@@ -30,9 +30,10 @@ public:
 
   // ---- the window (main thread) ----
   // Draw on w from now on. Kind::None, or detach(): on nothing. Returns once the render thread has let go of the window
-  // before, which may then be destroyed.
-  void attach(const NativeWindow &w, int width, int height);
-  void detach() { attach({}, 0, 0); }
+  // before. On timeout (false), keep it alive until detach succeeds or detached() confirms release.
+  bool attach(const NativeWindow &w, int width, int height);
+  bool detach() { return attach({}, 0, 0); }
+  bool detached() const;
   void resize(int width, int height);  // at once; the render thread takes it up with its next look
   void redraw();                       // the window has to be drawn again (it was covered, its scale changed)
   // Something is wrong with the display (it could not be made): why, "" when it is well.
