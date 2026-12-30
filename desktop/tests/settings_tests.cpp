@@ -74,6 +74,7 @@ Settings all_changed() {
   s.window_w = 1600;
   s.window_h = 900;
   s.maximized = s.fullscreen = true;
+  s.virtual_camera = true;
   s.tab = 4;
   return s;
 }
@@ -328,7 +329,8 @@ void the_keys_and_defaults_are_the_android_apps() {
                                           "capture_button", "usb_mode",     "usb3_chances"};
   // What it has besides.
   const std::set<std::string> own = {"dvr_folder", "dvr_keep_folder", "adapter",   "menu_open",  "menu_width", "window_x",
-                                     "window_y",   "window_w",        "window_h",  "maximized",  "fullscreen", "tab"};
+                                     "window_y",   "window_w",        "window_h",  "maximized",  "fullscreen", "tab",
+                                     "virtual_camera"};
   // Defaults that are worked out there: what for (from settings of older versions), and what they come to in a new
   // install.
   const std::map<std::string, std::pair<std::string, std::string>> worked_out = {

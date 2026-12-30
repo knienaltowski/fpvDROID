@@ -190,6 +190,12 @@ void use(SettingsStore &s, const std::string &name) {
   CHECK(is([](const Settings &x) { return x.menu_open; }));
   key(SDLK_3, kHeld);
   CHECK(is([](const Settings &x) { return x.tab == int(Tab::View); }));
+#if defined(__linux__)
+  click("Virtual camera", 1);
+  CHECK(is([](const Settings &x) { return x.virtual_camera; }));
+  click("Virtual camera", 1);
+  CHECK(is([](const Settings &x) { return !x.virtual_camera; }));
+#endif
   key(SDLK_M), key(SDLK_6, kHeld);  // (a tab opens it)
   CHECK(is([](const Settings &x) { return x.tab == int(Tab::Dvr) && x.menu_open; }));
   const InfoDetail info = s.get().info_detail;

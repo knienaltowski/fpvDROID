@@ -195,3 +195,8 @@ if(TARGET desk_display_wayland_tests AND TARGET PkgConfig::DESK_WAYLAND_SERVER) 
   target_include_directories(desk_display_wayland_tests PRIVATE ${DESK_WAYLAND})
   target_link_libraries(desk_display_wayland_tests PRIVATE PkgConfig::DESK_WAYLAND_SERVER)
 endif()
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET desk_virtual_camera_tests)
+  target_link_options(desk_virtual_camera_tests PRIVATE
+    -Wl,--wrap=open -Wl,--wrap=close -Wl,--wrap=ioctl -Wl,--wrap=write)
+endif()

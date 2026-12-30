@@ -10,6 +10,7 @@
 #include "radio.h"
 #include "receiver.h"
 #include "usbmode.h"
+#include "virtual_camera.h"
 
 namespace kp::desk {
 
@@ -22,7 +23,17 @@ struct NativeEngine::Impl {
       : screen(s),
         recorder(r),
         radio([this](const Frame &f) { screen.post(f); },
-              [this](const Frame &f, PictureBuffer &p) { recorder.keep(f, p); },
+              [this](const Frame &f, PictureBuffer &p) {
+#if defined(__linux__)
+                if (camera.enabled()) {
+                  const auto original = p;
+                  recorder.keep(f, p);
+                  camera.keep(f, p, original);
+                  return;
+                }
+#endif
+                recorder.keep(f, p);
+              },
               FallbackRule::Computer),  // (its USB loses blocks all the time, but few: fallback_policy.h)
         font([this] {  // (a bitmap of 1.3 MB: not on the thread that makes the window)
           const auto b = read_bmp(kOsdFont, kOsdFontBytes);
@@ -33,6 +44,9 @@ struct NativeEngine::Impl {
 
   Screen &screen;
   Recorder &recorder;
+#if defined(__linux__)
+  VirtualCamera camera;
+#endif
   Radio radio;
   std::thread font;
 };
@@ -152,7 +166,21 @@ int64_t NativeEngine::picture_generation() { return _i->screen.picture_generatio
 
 // ---- how it does ----
 
-RadioStatus NativeEngine::status() { return status_of(_i->radio.status()); }
+RadioStatus NativeEngine::status() {
+  auto s = status_of(_i->radio.status());
+#if defined(__linux__)
+  _i->camera.rate(s.video.rate);
+#endif
+  return s;
+}
+
+std::string NativeEngine::camera_status([[maybe_unused]] bool enabled) {
+#if defined(__linux__)
+  return _i->camera.status(enabled);
+#else
+  return {};
+#endif
+}
 PictureDelay NativeEngine::latency() { return delay_of(_i->screen.latency()); }
 void NativeEngine::record_iq(double seconds, const std::string &prefix, Recording::File into) {
   _i->radio.record(seconds, prefix, std::move(into));

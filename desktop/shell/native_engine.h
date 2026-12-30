@@ -14,6 +14,7 @@ namespace kp::desk {
 class NativeEngine final : public Engine {
 public:
   NativeEngine(Screen &screen, Recorder &recorder);  // both outlive it
+  std::string camera_status(bool enabled);
   ~NativeEngine() override;
 
   std::string usb3_switch(const Adapter &a) override;

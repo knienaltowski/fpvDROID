@@ -81,6 +81,7 @@ void each(S &s, V &&v) {
   v.number("window_h", s.window_h, 1, kAny);
   v.flag("maximized", s.maximized);
   v.flag("fullscreen", s.fullscreen);
+  v.flag("virtual_camera", s.virtual_camera);
   v.number("tab", s.tab, 0, kTabs - 1);
 }
 

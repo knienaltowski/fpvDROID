@@ -19,6 +19,7 @@ namespace kp::desk {
 
 // What the window knows and the session does not.
 struct WindowInfo {
+  std::string camera_status;
   bool fullscreen = false;
   // How the picture gets to the screen, for the View and Signal tabs (Screen::status; settled for some seconds: not
   // known for a moment after each resize)
