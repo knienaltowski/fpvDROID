@@ -309,6 +309,34 @@ int main(int argc, char **argv) {
     return 2;
   }
 #if defined(__linux__)
+  if (std::getenv("FPVDROID_CLEAN_MENU_TEST")) {
+    c.quit_after = 20;
+    std::atomic<bool> active{false};
+    std::thread user([&] {
+      wait(0.7);
+      key(SDLK_3, kHeld);
+      click("Output monitor", 1);
+      click("row", 1);
+      CHECK(wait_for([&] { return !settings->get().clean_monitor.empty(); }, 2));
+      const auto monitor = settings->get().clean_monitor;
+      click("Clean output", 1);
+      CHECK(wait_for([&] { return active.load(); }, 4));
+      click("Clean output", 1);
+      CHECK(wait_for([&] { return !active && !settings->get().clean_enabled; }, 3));
+      SAME(settings->get().clean_monitor, monitor);
+      click("Clean output", 1);
+      CHECK(wait_for([&] { return active.load(); }, 4));
+      key(SDLK_Q, kHeld);
+    });
+    const auto why = run_app(c, settings, system, one, [&](const Turn &turn) {
+      look(turn);
+      active = turn.clean && turn.clean->status().presents > 0;
+    });
+    user.join();
+    SAME(why, "");
+    CHECK(settings->get().clean_enabled);
+    return done("clean_output_menu");
+  }
   // Optional live SDL test. Never change the desktop mode or require an adapter.
   if (const char *target = std::getenv("FPVDROID_CLEAN_TEST")) {
     c.clean_output = target;

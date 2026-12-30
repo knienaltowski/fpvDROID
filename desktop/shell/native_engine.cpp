@@ -51,6 +51,12 @@ struct NativeEngine::Impl {
 
 NativeEngine::NativeEngine(Screen &screen, Recorder &recorder, Screen *clean)
     : _i(std::make_unique<Impl>(screen, recorder, clean)) {}
+void NativeEngine::start_clean(Screen &screen, const Settings &settings) {
+  _i->clean = &screen;
+  screen.set_vsync(settings.vsync);
+  set_view(settings);
+}
+
 void NativeEngine::stop_clean() { _i->clean = nullptr; }
 NativeEngine::~NativeEngine() { close(); }
 

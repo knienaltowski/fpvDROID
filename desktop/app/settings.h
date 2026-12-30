@@ -56,6 +56,8 @@ struct Settings {
   bool menu_open = true;
   float menu_width = 440;               // dp
   int window_x = -1, window_y = -1, window_w = 1280, window_h = 800;  // in the desktop's units (-1: the system's choice)
+  bool clean_enabled = false;
+  std::string clean_monitor;  // SDL name, with position for identical monitors
   bool maximized = false, fullscreen = false;
   int tab = 0;
 

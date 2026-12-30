@@ -110,6 +110,32 @@ SDL_DisplayID displays(const std::string &wanted) {
   return ambiguous ? 0 : match;
 }
 
+struct OutputChoice {
+  SDL_DisplayID id;
+  WindowInfo::Monitor monitor;
+};
+
+std::vector<OutputChoice> output_choices() {
+  std::vector<OutputChoice> choices;
+  int count = 0;
+  auto *ids = SDL_GetDisplays(&count);
+  for (int i = 0; i < count; ++i) {
+    const auto id = ids[i];
+    const auto *mode = SDL_GetCurrentDisplayMode(id);
+    const char *name = SDL_GetDisplayName(id);
+    SDL_Rect bounds{};
+    if (!name || !mode || !SDL_GetDisplayBounds(id, &bounds)) continue;
+    std::string key = name;
+    if (displays(key) != id)
+      key += " (" + std::to_string(bounds.x) + ", " + std::to_string(bounds.y) + ")";
+    const auto label = key + " · " + std::to_string(mode->w) + "×" + std::to_string(mode->h) +
+                       " · " + std::to_string(std::lround(mode->refresh_rate)) + " Hz";
+    choices.push_back({id, {key, label}});
+  }
+  SDL_free(ids);
+  return choices;
+}
+
 class AppWindow {
 public:
   AppWindow(const Command &c, std::shared_ptr<SettingsStore> settings, SystemPorts system, OneApp &one,
@@ -138,6 +164,8 @@ private:
   bool make_window();
   float unit() const;  // how many of the desktop's units a dp is: 1.5 on Windows at 150 %, 1 where the units are scaled
   NativeWindow native(SDL_Window *window = nullptr) const;
+  void sync_output();
+  void disable_output();
   bool open_output();
   void update_output();
   void pause_output();
@@ -182,6 +210,9 @@ private:
   // each uses those before it, and goes first
   std::unique_ptr<Screen> _screen;
   SDL_DisplayID _target = 0;
+  bool _refresh_monitors = true;
+  std::string _requested;
+  std::vector<OutputChoice> _choices;
   SDL_Window *_output = nullptr;
   bool _output_attached = false;
   std::string _unique_name;
@@ -257,6 +288,11 @@ std::string AppWindow::open() {
     if (!open_output()) {
       KP_LOGW("clean: %s", SDL_GetError());
       close_output();
+    } else if (!_command.clean_output.empty()) {
+      _settings->update([&](Settings &s) {
+        s.clean_enabled = true;
+        s.clean_monitor = _requested;
+      });
     }
   }
   _session->start();
@@ -298,6 +334,20 @@ bool AppWindow::make_window() {
 #endif
 
   Settings s = _settings->get();
+#if defined(__linux__)
+  for (const auto &choice : output_choices()) {
+    if (_target && choice.id == _target) {
+      _requested = choice.monitor.key;
+      break;
+    }
+    if (_command.clean_output.empty() && s.clean_enabled && choice.monitor.key == s.clean_monitor) {
+      _target = choice.id;
+      _requested = s.clean_monitor;
+      _unique_name = displays(_requested) == _target ? _requested : "";
+      break;
+    }
+  }
+#endif
   std::vector<ScreenArea> screens;
   int n = 0;
   float main_scale = 1;
@@ -384,6 +434,45 @@ NativeWindow AppWindow::native(SDL_Window *window) const {
 #endif
 }
 
+// Apply the menu's settings outside the UI frame. Keep the Screen alive after detach:
+// the decoder may still be finishing a post on the old pointer.
+void AppWindow::sync_output() {
+#if defined(__linux__)
+  const bool refresh = std::exchange(_refresh_monitors, false);
+  if (refresh) {
+    _choices = output_choices();
+    _info.monitors.clear();
+    const auto controls = SDL_GetDisplayForWindow(_window);
+    for (const auto &choice : _choices)
+      if (choice.id != controls || choice.id == _target) _info.monitors.push_back(choice.monitor);
+  }
+  const Settings s = _settings->get();
+  const std::string wanted = s.clean_enabled ? s.clean_monitor : "";
+  if (wanted == _requested && (!refresh || _output || wanted.empty())) return;
+  _requested = wanted;
+  _dirty = true;
+  close_output();
+  if (wanted.empty()) return;
+  for (const auto &choice : _choices) {
+    if (choice.monitor.key != wanted || choice.id == SDL_GetDisplayForWindow(_window)) continue;
+    _target = choice.id;
+    _unique_name = displays(wanted) == _target ? wanted : "";
+    if (!_clean) _clean = std::make_unique<Screen>(make_display, present_thread_starts, "clean ");
+    _engine->start_clean(*_clean, s);
+    if (!open_output()) {
+      KP_LOGW("clean: %s", SDL_GetError());
+      close_output();
+    } else if (_command.test_card) _clean->test_card(true);
+    break;
+  }
+#endif
+}
+
+void AppWindow::disable_output() {
+  _settings->update([](Settings &s) { s.clean_enabled = false; });
+  close_output();
+}
+
 bool AppWindow::open_output() {
   // Choose the output at creation. Wayland cannot place an ordinary top-level window by coordinates.
   const auto props = SDL_CreateProperties();
@@ -400,6 +489,7 @@ bool AppWindow::open_output() {
   SDL_DestroyProperties(props);
   if (!_output) return false;
   SDL_SyncWindow(_output);
+  _info.clean_active = true;
   _dirty = true;
   _check_output_at = now_s() + 0.6;
   update_output();
@@ -426,6 +516,7 @@ void AppWindow::pause_output() {
 void AppWindow::close_output() {
   if (!_clean || (!_output && !_target)) return;
   _engine->stop_clean();
+  _info.clean_active = false;
   _dirty = true;
   _retried_output = false;
   pause_output();
@@ -590,6 +681,7 @@ void AppWindow::poll(double now) {
     }
   }
   const WindowInfo was = _info;
+  sync_output();
   const Screen::Status d = _screen->status();
   _info.path = _path.look(d.path, now);
   _info.display = d.display;
@@ -662,6 +754,7 @@ void AppWindow::on_event(const SDL_Event &e) {
     _woken = false;
     return;
   }
+  if (e.type >= SDL_EVENT_DISPLAY_FIRST && e.type <= SDL_EVENT_DISPLAY_LAST) _refresh_monitors = true;
   if (_output && e.type == SDL_EVENT_DISPLAY_REMOVED && e.display.displayID == _target) {
     // RandR can remove and re-add the same connector during a mode change.
     KP_LOGI("clean: display removed");
@@ -672,14 +765,14 @@ void AppWindow::on_event(const SDL_Event &e) {
   if (e.type >= SDL_EVENT_WINDOW_FIRST && e.type <= SDL_EVENT_WINDOW_LAST &&
       e.window.windowID != SDL_GetWindowID(_window)) {
     if (!_output || e.window.windowID != SDL_GetWindowID(_output)) return;
-    if (e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) return close_output();
+    if (e.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) return disable_output();
     if (e.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED) _check_output_at = now_s() + 0.6;
     if (!_check_output_at) update_output();
     return;
   }
   if (_output && SDL_GetWindowFromEvent(&e) == _output) {
     if (e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat) {
-      if (e.key.key == SDLK_ESCAPE) return close_output();
+      if (e.key.key == SDLK_ESCAPE) return disable_output();
       if (e.key.key == SDLK_F11) {
         pause_output();
         SDL_SetWindowFullscreen(_output, !(SDL_GetWindowFlags(_output) & SDL_WINDOW_FULLSCREEN));
@@ -707,7 +800,7 @@ void AppWindow::on_event(const SDL_Event &e) {
     case SDL_EVENT_WINDOW_RESTORED:
     case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
     case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN: window_changed(); break;
-    case SDL_EVENT_WINDOW_DISPLAY_CHANGED: _path.again(now_s()); break;
+    case SDL_EVENT_WINDOW_DISPLAY_CHANGED: _refresh_monitors = true; _path.again(now_s()); break;
     case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
       SDL_SetWindowMinimumSize(_window, int(kLeastW * unit()), int(kLeastH * unit()));
       _dirty = true;

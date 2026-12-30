@@ -9,6 +9,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "app/actions.h"
 #include "app/settings.h"
@@ -19,6 +20,12 @@ namespace kp::desk {
 
 // What the window knows and the session does not.
 struct WindowInfo {
+  struct Monitor {
+    std::string key, label;
+    bool operator==(const Monitor &) const = default;
+  };
+  std::vector<Monitor> monitors;
+  bool clean_active = false;
   bool fullscreen = false;
   // How the picture gets to the screen, for the View and Signal tabs (Screen::status; settled for some seconds: not
   // known for a moment after each resize)

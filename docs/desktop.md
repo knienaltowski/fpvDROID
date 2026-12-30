@@ -137,6 +137,11 @@ guide calls Fullscreen Info. There are no goggles mode, microphone or battery fi
 
 ### A separate video output on Linux (experimental)
 
+Open **View** (Ctrl+3), select **Output monitor → Choose**, then turn on **Clean output**. You can change
+monitors while watching. The switch and monitor selection are saved separately. Closing the video window
+turns the switch off but keeps the selection. If a saved monitor is missing, the controls still open.
+For identical monitor names the saved choice includes desktop coordinates. Select again after rearranging those monitors.
+
 Run `fpvdroid --list-displays` to see SDL's names, one-based indices and current modes. For example, if the goggles
 are number 2, start with `fpvdroid --clean-output 2`. An exact, unique SDL name in quotes works too. Check the list
 after changing cables. The index can change and a display name may differ from its connector name.
@@ -144,7 +149,7 @@ after changing cables. The index can change and a display name may differ from i
 Set each monitor's resolution and refresh rate in the desktop first. The second window uses the selected monitor's
 current mode in full screen. Placement on Wayland depends on the compositor. With that window focused, F11 toggles
 full screen and Esc closes just that window. Closing the controls ends both. Minimize the controls to stop drawing
-the preview while the video output continues.
+the preview while the video output continues. Use View to reopen it. The command-line option also saves the new selection.
 
 The radio posts each strip to the video output first, then to the preview if its handover lock is available.
 Each screen keeps the latest changed rows, draws on its own thread and has its own EGL context and presentation

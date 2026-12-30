@@ -2,6 +2,7 @@
 // it. The Android app's MenuView.kt (buildViewPage), without what only a phone has (goggles, the screen's brightness).
 #include <cmath>
 
+#include "dialogs.h"
 #include "pages.h"
 
 namespace kp::desk::pages {
@@ -10,6 +11,34 @@ using namespace ui;
 
 void ViewPage::draw(Context &c, const Box &at) {
   Page p("view", at, page_pad(at));
+#if defined(__linux__)
+  const auto &monitors = c.window.monitors;
+  const auto selected = std::find_if(monitors.begin(), monitors.end(), [&](const auto &m) {
+    return m.key == c.s.clean_monitor;
+  });
+  const bool available = selected != monitors.end();
+  bool enabled = c.s.clean_enabled;
+  const bool can_start = available || (c.s.clean_monitor.empty() && !monitors.empty());
+  if (p.toggle(tr(Txt::clean_video), tr(enabled && !c.window.clean_active ? Txt::clean_inactive : Txt::clean_video_detail),
+               &enabled, enabled || can_start)) {
+    c.set([&](Settings &s) {
+      s.clean_enabled = enabled;
+      if (enabled && s.clean_monitor.empty()) s.clean_monitor = monitors.front().key;
+    });
+  }
+  p.line();
+  const auto detail = available ? selected->label : c.s.clean_monitor.empty() && !monitors.empty()
+                                                     ? monitors.front().label : tr(Txt::clean_missing);
+  if (button(p, tr(Txt::clean_monitor), detail, tr(Txt::clean_choose), !monitors.empty())) {
+    std::vector<std::string> labels;
+    for (const auto &m : monitors) labels.push_back(m.label);
+    ask_choice(tr(Txt::clean_monitor), labels, available ? int(selected - monitors.begin()) : -1,
+               [monitors, store = &c.store](int i) {
+                 store->update([&](Settings &s) { s.clean_monitor = monitors.at(static_cast<size_t>(i)).key; });
+               });
+  }
+  p.line();
+#endif
   int wide = c.s.wide;
   if (p.choice(tr(Txt::aspect_ratio), tr(Txt::aspect_ratio_detail), 150, {"4:3", "16:9"}, &wide)) {
     c.set([&](Settings &s) { s.wide = wide == 1; });

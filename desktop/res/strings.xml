@@ -15,6 +15,12 @@
     <!-- ======================================================================== View tab -->
     <string name="scaling_stretch_detail">Stretch to fill the window</string>
     <string name="scaling_crop_detail">Crop edges to fill the window</string>
+    <string name="clean_video">Clean output</string>
+    <string name="clean_video_detail">Show video and drone OSD without menus on another monitor</string>
+    <string name="clean_monitor">Output monitor</string>
+    <string name="clean_choose">Choose</string>
+    <string name="clean_missing">Monitor unavailable</string>
+    <string name="clean_inactive">Output inactive. Check the monitor or select another one.</string>
     <string name="size_detail">%1$d%% of the window</string>
     <string name="info_detail">Info beside the picture</string>
     <string name="info_detail_detail">Stats shown while the menu is hidden</string>
